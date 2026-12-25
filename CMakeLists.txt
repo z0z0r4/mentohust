@@ -150,4 +150,11 @@ if(BUILD_TESTING)
     add_test(NAME core_unit_tests COMMAND test_core)
     add_test(NAME cli_version COMMAND mentohust --version)
     add_test(NAME cli_help COMMAND mentohust --help)
+    find_program(PYTHON3_EXECUTABLE python3)
+    if(PYTHON3_EXECUTABLE AND NOT CMAKE_CROSSCOMPILING)
+        add_test(
+            NAME interactive_pty_wizard
+            COMMAND ${PYTHON3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_interactive_pty.py --with-nic-discovery $<TARGET_FILE:mentohust>
+        )
+    endif()
 endif()

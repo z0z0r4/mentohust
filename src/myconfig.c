@@ -169,46 +169,49 @@ static int decodePass(char *dst, const char *src) {
 }
 #endif
 
-int getpasswd(char  passwd[])
+static int promptLine(const char *prompt, char *out, size_t out_sz)
 {
-    int ret=0;
-	struct termios termios_buf;
-	
-	if(tcgetattr(STDIN_FILENO,&termios_buf)!=0)
-	{
-		perror(_("获取终端属性失败"));
+	char line[256];
+	size_t len;
+	if (prompt && prompt[0] != '\0') {
+		fputs(prompt, stdout);
+		fflush(stdout);
+	}
+	if (fgets(line, sizeof(line), stdin) == NULL) {
 		return -1;
 	}
-	
-	termios_buf.c_lflag &= ~ECHOFLAGS;
-	
-	if(tcsetattr(STDIN_FILENO,TCSAFLUSH,&termios_buf)!=0)
-	{
-		perror(_("设置终端属性失败"));
-		return -2;
+	len = strlen(line);
+	while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
+		line[--len] = '\0';
 	}
-	
-	if(passwd!=NULL){
-	    ret=scanf("%s", passwd);
+	if (out && out_sz > 0) {
+		strncpy(out, line, out_sz - 1);
+		out[out_sz - 1] = '\0';
 	}
-	
-    //printf("\nYour passwd is %s\n",passwd);
+	return (int)len;
+}
 
-	if(tcgetattr(STDIN_FILENO,&termios_buf)!=0)
-	{
-		perror(_("获取终端属性失败"));
-		return -1;
+int getpasswd(char passwd[], size_t max_len)
+{
+	struct termios old_termios, new_termios;
+	int has_tty = (tcgetattr(STDIN_FILENO, &old_termios) == 0);
+	int len;
+
+	fflush(stdout);
+	if (has_tty) {
+		new_termios = old_termios;
+		new_termios.c_lflag &= ~ECHOFLAGS;
+		(void)tcsetattr(STDIN_FILENO, TCSANOW, &new_termios);
 	}
-	
-	termios_buf.c_lflag |= ECHOFLAGS;
-	
-	if(tcsetattr(STDIN_FILENO,TCSAFLUSH,&termios_buf)!=0)
-	{
-		perror(_("设置终端属性失败"));
-		return -2;
+
+	len = promptLine(NULL, passwd, max_len);
+
+	if (has_tty) {
+		(void)tcsetattr(STDIN_FILENO, TCSANOW, &old_termios);
 	}
-	
-	return ret>0?0:1;
+	fputc('\n', stdout);
+	fflush(stdout);
+	return (len > 0) ? 0 : -1;
 }
 
 
@@ -217,6 +220,7 @@ void initConfig(int argc, char **argv)
 	int saveFlag = 0;	/* 是否需要保存参数 */
 	int exitFlag = 0;	/* 0Nothing 1退出 2重启 */
 	int daemonMode = D_DAEMONMODE;	/* 是否后台运行 */
+	int hadServiceArg = 0;
 	void customizeServiceName(const char *service); /* mystate.c中用于更改服务名的函数 */
 
 	preReadConfigPath(argc, argv);
@@ -225,8 +229,17 @@ void initConfig(int argc, char **argv)
 			"Copyright (C) 2009-2010 HustMoon Studio, 2016-2026 Community Maintainers\n"
 			"人到华中大，有甜亦有辣。明德厚学地，求是创新家。\n"
 			"Bug report to %s\n\n"), VERSION, PACKAGE_BUGREPORT);
+	fflush(stdout);
 	saveFlag = (readFile(&daemonMode)==0 ? 0 : 1);
 	readArg(argc, argv, &saveFlag, &exitFlag, &daemonMode);
+	hadServiceArg = (serviceName[0] != '\0');
+
+	/* Handle -k (kill existing instance and exit) immediately before NIC/account wizard */
+	if (exitFlag == 1) {
+		checkRunning(exitFlag, daemonMode);
+		exit(EXIT_SUCCESS);
+	}
+
 #ifndef NO_DYLOAD
 	if (load_libpcap() == -1) {
 #ifndef NO_NOTIFY
@@ -251,22 +264,43 @@ void initConfig(int argc, char **argv)
 	}
 	if (userName[0]=='\0' || password[0]=='\0')	/* 未写用户名密码？ */
 	{
+		char ans[128];
+		if (!isatty(STDIN_FILENO)) {
+			printf(_("!! 缺少用户名或密码配置，且当前为非交互式终端，请通过配置文件或 -u/-p 参数指定！\n"));
+			exit(EXIT_FAILURE);
+		}
 		saveFlag = 1;
-		printf(_("?? 请输入用户名: "));
-		scanf("%s", userName);
-		
-		printf(_("?? 请输入密码: "));
-		//scanf("%s", password);
-		getpasswd(password);
-		//last newline eaten by scanf in getpasswd
-		printf("\n");
-		
-		printf(_("?? 请选择组播地址(0标准 1锐捷私有 2赛尔): "));
-		scanf("%u", &startMode);
-		startMode %= 3;
-		printf(_("?? 请选择DHCP方式(0不使用 1二次认证 2认证后 3认证前): "));
-		scanf("%u", &dhcpMode);
-		dhcpMode %= 4;
+		while (userName[0] == '\0') {
+			if (promptLine(_("?? 请输入用户名: "), userName, sizeof(userName)) < 0) {
+				printf(_("\n!! 读取用户名失败，退出。\n"));
+				exit(EXIT_FAILURE);
+			}
+		}
+
+		while (password[0] == '\0') {
+			fputs(_("?? 请输入密码: "), stdout);
+			fflush(stdout);
+			if (getpasswd(password, sizeof(password)) != 0 && password[0] == '\0') {
+				if (feof(stdin)) {
+					printf(_("!! 读取密码失败，退出。\n"));
+					exit(EXIT_FAILURE);
+				}
+			}
+		}
+
+		if (!hadServiceArg) {
+			if (promptLine(_("?? 请输入服务名(直接回车默认 internet，如华师填 students): "), ans, sizeof(ans)) >= 0 && ans[0] != '\0') {
+				strncpy(serviceName, ans, sizeof(serviceName) - 1);
+				serviceName[sizeof(serviceName) - 1] = '\0';
+			}
+		}
+
+		if (promptLine(_("?? 请选择组播地址(0标准 1锐捷私有 2赛尔)[默认1]: "), ans, sizeof(ans)) >= 0) {
+			startMode = (ans[0] != '\0') ? ((unsigned)atoi(ans) % 3) : 1;
+		}
+		if (promptLine(_("?? 请选择DHCP方式(0不使用 1二次认证 2认证后 3认证前)[默认2]: "), ans, sizeof(ans)) >= 0) {
+			dhcpMode = (ans[0] != '\0') ? ((unsigned)atoi(ans) % 4) : 2;
+		}
 	}
 	checkRunning(exitFlag, daemonMode);
 	if (startMode%3==2 && gateway==0)	/* 赛尔且未填写网关地址 */
@@ -281,6 +315,8 @@ void initConfig(int argc, char **argv)
 	customizeServiceName(serviceName);
 	newBuffer();
 	printConfig();
+	if (saveFlag)
+		saveConfig(daemonMode);
 	if (fillHeader()==-1 || openPcap()==-1) {	/* 获取IP、MAC，打开网卡 */
 #ifndef NO_NOTIFY
 		if (showNotify && show_notify(_("MentoHUST - 错误提示"),
@@ -289,8 +325,6 @@ void initConfig(int argc, char **argv)
 #endif
 		exit(EXIT_FAILURE);
 	}
-	if (saveFlag)
-		saveConfig(daemonMode);
 }
 
 static int readFile(int *daemonMode)
@@ -732,21 +766,22 @@ static void showHelp(const char *fileName)
 static int getAdapter()
 {
 	pcap_if_t *alldevs, *d;
-	int num = 0, avail = 0, i;
+	pcap_if_t *valid_devs[64];
+	int avail = 0, choice = 1;
 	char errbuf[PCAP_ERRBUF_SIZE];
+	char ans[32];
 	if (pcap_findalldevs(&alldevs, errbuf)==-1 || alldevs==NULL)
 	{
 		printf(_("!! 查找网卡失败: %s\n"), errbuf);
 		return -1;
 	}
-	for (d=alldevs; d!=NULL; d=d->next)
+	for (d=alldevs; d!=NULL && avail < 64; d=d->next)
 	{
-		num++;
 		if (!(d->flags & PCAP_IF_LOOPBACK) && strcmp(d->name, "any")!=0)
 		{
-			printf(_("** 网卡[%d]:\t%s\n"), num, d->name);
+			valid_devs[avail] = d;
 			avail++;
-			i = num;
+			printf(_("** 网卡[%d]:\t%s\n"), avail, d->name);
 		}
 	}
 	if (avail == 0)
@@ -757,16 +792,27 @@ static int getAdapter()
 	}
 	if (avail > 1)
 	{
-		printf(_("?? 请选择网卡[1-%d]: "), num);
-		scanf("%d", &i);
-		if (i < 1)
-			i = 1;
-		else if (i > num)
-			i = num;
+		char prompt[64];
+		if (!isatty(STDIN_FILENO)) {
+			pcap_freealldevs(alldevs);
+			printf(_("!! 检测到多块网卡且当前为非交互式终端，请使用 -n 参数指定网卡名！\n"));
+			return -1;
+		}
+		snprintf(prompt, sizeof(prompt), _("?? 请选择网卡[1-%d]: "), avail);
+		if (promptLine(prompt, ans, sizeof(ans)) < 0) {
+			pcap_freealldevs(alldevs);
+			return -1;
+		}
+		choice = (ans[0] != '\0') ? atoi(ans) : 1;
+		if (choice < 1)
+			choice = 1;
+		else if (choice > avail)
+			choice = avail;
 	}
-	printf(_("** 您选择了第[%d]块网卡。\n"), i);
-	for (d=alldevs; i>1; d=d->next, i--);
-	strncpy(nic, d->name, sizeof(nic)-1);
+	strncpy(nic, valid_devs[choice - 1]->name, sizeof(nic)-1);
+	nic[sizeof(nic)-1] = '\0';
+	printf(_("** 您选择了第[%d]块网卡 (%s)。\n"), choice, nic);
+	fflush(stdout);
 	pcap_freealldevs(alldevs);
 	return 0;
 }

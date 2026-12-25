@@ -94,13 +94,15 @@ llvm-strip "$WORK/mh-build/mentohust" 2>/dev/null || strip "$WORK/mh-build/mento
 
 file "$WORK/mh-build/mentohust"
 
-echo "=== [3/3] Running QEMU smoke & crypto/GBK unit tests for ${ARCH_NAME} ==="
+echo "=== [3/3] Running QEMU smoke, crypto/GBK & interactive PTY tests for ${ARCH_NAME} ==="
 if [ -n "$QEMU_BIN" ] && command -v "$QEMU_BIN" >/dev/null 2>&1; then
     "$QEMU_BIN" "$WORK/mh-build/mentohust" --version
     "$QEMU_BIN" "$WORK/mh-build/test_core"
+    python3 "$REPO_ROOT/tests/test_interactive_pty.py" "$QEMU_BIN" "$WORK/mh-build/mentohust"
 elif [ "$ARCH_NAME" = "linux-x86_64" ] || [ "$ARCH_NAME" = "linux-i686" ]; then
     "$WORK/mh-build/mentohust" --version
     "$WORK/mh-build/test_core"
+    python3 "$REPO_ROOT/tests/test_interactive_pty.py" --with-nic-discovery "$WORK/mh-build/mentohust"
 fi
 
 # Package both raw binary and .tar.gz bundle (with service files & sample config)
