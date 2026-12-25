@@ -34,6 +34,22 @@
 
 ---
 
+## 构建产物测试与真机验证状态说明
+
+每个版本在 CI 中均执行核心加密/转码单元测试（MD5、GBK↔UTF-8、锐捷 V4 校验算法）以及基于真实伪终端（PTY）的前台交互向导端到端测试（`tests/test_interactive_pty.py`）。各平台实际运行验证层级如下：
+
+| 构建产物 / 架构 | 验证层级 | 具体已验证内容与未覆盖项标注 |
+| :--- | :--- | :--- |
+| `linux-mipsel-static`（软浮点 `mipsel_24kc`） | **物理真机实测** | 已在 **Newifi-D2 (MT7621 / CatWrt OpenWrt)** 物理路由器真机上实测网卡枚举、前台 PTY 交互向导（无回显密码输入、配置落盘）及同源锐捷 V4 `--service` 协议栈 |
+| `linux-x86_64`（静态版 & 动态版） | **物理真机 + 云端原生实测** | 已在本地 Linux `x86_64` 真机及 GitHub Actions Ubuntu 24.04 原生环境通过单元测试、网卡枚举与前台 PTY 交互向导测试（**未在桌面 Linux 真机直接插校园网线实网拨号**） |
+| `linux-aarch64` / `.deb (arm64)` / `.rpm (aarch64)` | **云端 ARM64 原生主机实测** | 已在 Ubuntu 24.04 ARM64 原生主机通过编译、包结构校验、单元测试与前台 PTY 交互向导测试（**未在 ARM64 实体路由器/开发板上插网线实网拨号**） |
+| `macos-arm64` / `macos-universal` | **云端 Apple Silicon 原生实测** | 已在 macOS Apple Silicon 原生主机通过编译、签名校验、单元测试及前台 PTY 交互向导测试（**未在 Mac 实体机插校园网线实网拨号**） |
+| `macos-x86_64` | **交叉编译 + `lipo` 校验（未在 Intel Mac 真机运行）** | 在 Apple Silicon macOS 上通过 `-arch x86_64` 编译并完成 `codesign` 签名，**未在 Intel Mac 物理机上实际运行或拨号** |
+| `linux-i686` / `armv7` / `mips`（大端） / `riscv64` 静态版 | **QEMU 用户态仿真测试（未在对应物理硬件实网运行）** | 已在 CI 中通过 `qemu-user-static` 运行二进制 `--version`、大小端锐捷 V4 算法单元测试与 PTY 交互向导测试，**未在对应架构物理硬件上实网拨号** |
+| OpenWrt `.ipk` (24.10) & `.apk` (25.12+ / SNAPSHOT) | **官方 OpenWrt SDK 容器编译打包（未逐一刷入各架构真机安装）** | 通过 `ghcr.io/openwrt/sdk` 官方各架构 SDK 编译打包，`procd` 脚本已在 MT7621 OpenWrt 真机验证；**其余架构 `.ipk` 及新版 25.12+ `.apk` 尚未在对应实体固件上实装拨号** |
+
+---
+
 ## 快速上手与服务管理（告别 `-k`）
 
 ### 1. Debian / Ubuntu / Fedora / RHEL / Arch（`systemd` 管理）
