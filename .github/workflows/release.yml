@@ -18,6 +18,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   static-linux:
     name: Static (${{ matrix.arch_name }})
@@ -160,7 +164,7 @@ jobs:
           if [[ ! "$VER" =~ ^[0-9] ]]; then
             VER="0.4.0"
           fi
-          bash packaging/openwrt/build_openwrt_pkg.sh "$VER" "${{ matrix.arch }}" "24.10" dist
+          bash packaging/openwrt/build_openwrt_pkg.sh "$VER" "${{ matrix.arch }}" "openwrt-24.10" dist
 
       - name: Upload OpenWrt IPK
         uses: actions/upload-artifact@v4
@@ -216,21 +220,25 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DPCAP_LINK_MODE=direct
-          cmake --build build-arm64 -j
+          cmake --build build-arm64 --parallel
           ctest --test-dir build-arm64 --output-on-failure
-          strip build-arm64/mentohust
+          strip -x build-arm64/mentohust
+          codesign --force --sign - build-arm64/mentohust
 
           cmake -S . -B build-x86_64 \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 \
             -DPCAP_LINK_MODE=direct \
             -DBUILD_TESTING=OFF
-          cmake --build build-x86_64 -j
-          strip build-x86_64/mentohust
+          cmake --build build-x86_64 --parallel
+          strip -x build-x86_64/mentohust
+          codesign --force --sign - build-x86_64/mentohust
 
           mkdir -p build-universal
           lipo -create -output build-universal/mentohust build-arm64/mentohust build-x86_64/mentohust
+          codesign --force --sign - build-universal/mentohust
           file build-universal/mentohust
+          ./build-universal/mentohust --version
 
           for arch in arm64 x86_64 universal; do
             stage="mentohust-${VER}-macos-${arch}"

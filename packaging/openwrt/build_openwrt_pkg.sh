@@ -57,7 +57,7 @@ docker run --rm \
                     cp -v \"\$pkg\" \"/out/\$base\"
                     ;;
             esac
-        done < <(find bin/packages -type f \( -name 'mentohust_*.ipk' -o -name 'mentohust-*.apk' \))
+        done < <(find bin/packages -type f \( -name 'mentohust*.ipk' -o -name 'mentohust*.apk' \))
         if [ \"\$FOUND\" -ne 1 ]; then
             echo 'ERROR: No mentohust package produced!' >&2
             exit 1
