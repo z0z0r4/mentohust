@@ -256,9 +256,12 @@ static const unsigned char pkt3[519] = {
 0x00                                            /* . */
 };
 
-static unsigned char* pkt_start;
-static unsigned char* pkt_identity;
-static unsigned char* pkt_md5;
+static const unsigned char *pkt_start = pkt1;
+static const unsigned char *pkt_identity = pkt2;
+static const unsigned char *pkt_md5 = pkt3;
+static unsigned char *custom_pkt_start = NULL;
+static unsigned char *custom_pkt_identity = NULL;
+static unsigned char *custom_pkt_md5 = NULL;
 
 static void setTimer(unsigned interval);	/* 设置定时器 */
 static int renewIP();	/* 更新IP */
@@ -280,26 +283,38 @@ static void setTimer(unsigned interval) /* 设置定时器 */
 	setitimer(ITIMER_REAL, &timer, NULL);
 }
 
-void customizeServiceName(char* service)
+void customizeServiceName(const char *service)
 {
-	if (strncmp(service, "internet", 8) != 0) {
-		int serviceNameLen = strnlen(service, 128);
+	free(custom_pkt_start);
+	free(custom_pkt_identity);
+	free(custom_pkt_md5);
+	custom_pkt_start = NULL;
+	custom_pkt_identity = NULL;
+	custom_pkt_md5 = NULL;
 
-		pkt_start = (unsigned char*)malloc(sizeof(pkt1));
-		pkt_identity = (unsigned char*)malloc(sizeof(pkt2));
-		pkt_md5 = (unsigned char*)malloc(sizeof(pkt3));
+	if (service != NULL && service[0] != '\0' && strcmp(service, "internet") != 0) {
+		/* TLV 0x39 has a 32-byte payload slot at offset 344 (pkt1/pkt2) and 360 (pkt3) */
+		size_t serviceNameLen = strnlen(service, 32);
 
-		memmove(pkt_start, pkt1, sizeof(pkt1));
-		memmove(pkt_identity, pkt2, sizeof(pkt2));
-		memmove(pkt_md5, pkt3, sizeof(pkt3));
+		custom_pkt_start = (unsigned char *)malloc(sizeof(pkt1));
+		custom_pkt_identity = (unsigned char *)malloc(sizeof(pkt2));
+		custom_pkt_md5 = (unsigned char *)malloc(sizeof(pkt3));
 
-		memset(pkt_start + 344, 0, 8);
-		memset(pkt_identity + 344, 0, 8);
-		memset(pkt_md5 + 360, 0, 8);
+		memcpy(custom_pkt_start, pkt1, sizeof(pkt1));
+		memcpy(custom_pkt_identity, pkt2, sizeof(pkt2));
+		memcpy(custom_pkt_md5, pkt3, sizeof(pkt3));
 
-		memmove(pkt_start + 344, service, serviceNameLen);
-		memmove(pkt_identity + 344, service, serviceNameLen);
-		memmove(pkt_md5 + 360, service, serviceNameLen);
+		memset(custom_pkt_start + 344, 0, 32);
+		memset(custom_pkt_identity + 344, 0, 32);
+		memset(custom_pkt_md5 + 360, 0, 32);
+
+		memcpy(custom_pkt_start + 344, service, serviceNameLen);
+		memcpy(custom_pkt_identity + 344, service, serviceNameLen);
+		memcpy(custom_pkt_md5 + 360, service, serviceNameLen);
+
+		pkt_start = custom_pkt_start;
+		pkt_identity = custom_pkt_identity;
+		pkt_md5 = custom_pkt_md5;
 	} else {
 		pkt_start = pkt1;
 		pkt_identity = pkt2;

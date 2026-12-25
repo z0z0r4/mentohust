@@ -11,6 +11,10 @@
 
 #include "types.h"
 
+#if !defined(WORDS_BIGENDIAN) && defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+#define WORDS_BIGENDIAN 1
+#endif
+
 typedef struct _IMAGE_DOS_HEADER {	// DOS .EXE header
 	WORD	e_magic;				// Magic number
 	WORD	e_cblp;					// Bytes on last page of file

@@ -37,6 +37,9 @@ extern u_int32_t rip, gateway;
 extern u_char gateMAC[];
 #endif
 
+static volatile sig_atomic_t exit_requested = 0;
+static volatile sig_atomic_t alarm_send_failed = 0;
+
 static void exit_handle(void);	/* 退出回调 */
 static void sig_handle(int sig);	/* 信号回调 */
 static void pcap_handle(u_char *user, const struct pcap_pkthdr *h, const u_char *buf);	/* pcap_loop回调 */
@@ -45,23 +48,40 @@ static void showCernetMsg(const u_char *buf);	/* 显示赛尔服务器提示信�
 
 int main(int argc, char **argv)
 {
+	int loop_ret;
+	/* Ensure real-time line-buffered log output under systemd (journald) & OpenWrt procd */
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	setvbuf(stderr, NULL, _IOLBF, 0);
 #ifdef ENABLE_NLS
 	textdomain(GETTEXT_PACKAGE);
 	setlocale(LC_ALL, "");
 #endif
-	atexit(exit_handle);
 	initConfig(argc, argv);
+	atexit(exit_handle);
 	signal(SIGALRM, sig_handle);	/* 定时器 */
 	signal(SIGHUP, sig_handle);	 /* 注销时 */
 	signal(SIGINT, sig_handle);	 /* Ctrl+C */
 	signal(SIGQUIT, sig_handle);	/* Ctrl+\ */
 	signal(SIGTSTP, sig_handle);	/* Ctrl+Z */
-	signal(SIGTERM, sig_handle);	/* 被结束时 */
+	signal(SIGTERM, sig_handle);	/* 被结束时 (systemctl stop / procd) */
 	if (dhcpMode == 3)	  /* 认证前DHCP */
 		switchState(ID_DHCP);
 	else
 		switchState(ID_START);	/* 开始认证 */
-	if (-1 == pcap_loop(hPcap, -1, pcap_handle, NULL)) { /* 开始捕获数据包 */
+	loop_ret = pcap_loop(hPcap, -1, pcap_handle, NULL);
+	if (loop_ret == -2 && exit_requested) {
+		exit(EXIT_SUCCESS);
+	}
+	if (alarm_send_failed) {
+		printf(_("!! 发送数据包失败, 请检查网络连接！\n"));
+#ifndef NO_NOTIFY
+		if (showNotify && show_notify(_("MentoHUST - 错误提示"),
+			_("发送数据包失败, 请检查网络连接！"), 1000*showNotify) < 0)
+			showNotify = 0;
+#endif
+		exit(EXIT_FAILURE);
+	}
+	if (loop_ret == -1) { /* 开始捕获数据包 */
 		printf(_("!! 捕获数据包失败，请检查网络连接！\n"));
 #ifndef NO_NOTIFY
 		if (showNotify && show_notify(_("MentoHUST - 错误提示"),
@@ -74,14 +94,20 @@ int main(int argc, char **argv)
 
 static void exit_handle(void)
 {
-	if (state != ID_DISCONNECT)
+	if (state != ID_DISCONNECT && hPcap != NULL)
 		switchState(ID_DISCONNECT);
-	if (hPcap != NULL)
+	if (hPcap != NULL) {
 		pcap_close(hPcap);
-	if (fillBuf != NULL)
+		hPcap = NULL;
+	}
+	if (fillBuf != NULL) {
 		free(fillBuf);
-	if (lockfd > -1)
+		fillBuf = NULL;
+	}
+	if (lockfd > -1) {
 		close(lockfd);
+		lockfd = -1;
+	}
 #ifndef NO_NOTIFY
 	free_libnotify();
 #endif
@@ -97,20 +123,21 @@ static void sig_handle(int sig)
 	{
 		if (-1 == switchState(state))
 		{
-			pcap_breakloop(hPcap);
-			printf(_("!! 发送数据包失败, 请检查网络连接！\n"));
-#ifndef NO_NOTIFY
-			if (showNotify && show_notify(_("MentoHUST - 错误提示"),
-				_("发送数据包失败, 请检查网络连接！"), 1000*showNotify) < 0)
-				showNotify = 0;
-#endif
-			exit(EXIT_FAILURE);
+			alarm_send_failed = 1;
+			if (hPcap != NULL)
+				pcap_breakloop(hPcap);
 		}
 	}
-	else	/* 退出 */
+	else	/* 优雅退出信号 (SIGTERM / SIGINT / SIGHUP / SIGQUIT) */
 	{
-		pcap_breakloop(hPcap);
-		exit(EXIT_SUCCESS);
+		struct itimerval stop_timer;
+		memset(&stop_timer, 0, sizeof(stop_timer));
+		setitimer(ITIMER_REAL, &stop_timer, NULL);
+		exit_requested = 1;
+		if (hPcap != NULL)
+			pcap_breakloop(hPcap);
+		else
+			_exit(EXIT_SUCCESS);
 	}
 }
 

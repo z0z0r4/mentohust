@@ -1,0 +1,83 @@
+#!/bin/sh /etc/rc.common
+
+START=99
+STOP=10
+USE_PROCD=1
+PROG=/usr/sbin/mentohust
+
+get_config() {
+	config_load mentohust
+	config_get "enable" "config" "enable" "0"
+	config_get "username" "config" "username" ""
+	config_get "password" "config" "password" ""
+	config_get "service_name" "config" "service_name" "internet"
+	config_get "interface" "config" "interface" "eth0.2"
+	config_get "ipaddr" "config" "ipaddr" "0.0.0.0"
+	config_get "gateway" "config" "gateway" "0.0.0.0"
+	config_get "mask" "config" "mask" "255.255.255.0"
+	config_get "dns" "config" "dns" "0.0.0.0"
+	config_get "ping" "config" "ping" "0.0.0.0"
+	config_get "timeout" "config" "timeout" "8"
+	config_get "interval" "config" "interval" "30"
+	config_get "wait" "config" "wait" "15"
+	config_get "fail_number" "config" "fail_number" "0"
+	config_get "multicast_address" "config" "multicast_address" "1"
+	config_get "dhcp_mode" "config" "dhcp_mode" "2"
+	config_get "dhcp_script" "config" "dhcp_script" "ubus call network.interface.wan renew"
+	config_get "version" "config" "version" "6.85"
+}
+
+write_mentohust_conf() {
+	local old_umask
+	old_umask=$(umask)
+	umask 077
+	cat > /etc/mentohust.conf <<EOF
+[MentoHUST]
+ServiceName=${service_name:-internet}
+Username=${username}
+Password=${password}
+Nic=${interface}
+IP=${ipaddr:-0.0.0.0}
+Mask=${mask:-255.255.255.0}
+Gateway=${gateway:-0.0.0.0}
+DNS=${dns:-0.0.0.0}
+PingHost=${ping:-0.0.0.0}
+Timeout=${timeout:-8}
+EchoInterval=${interval:-30}
+RestartWait=${wait:-15}
+MaxFail=${fail_number:-0}
+StartMode=${multicast_address:-1}
+DhcpMode=${dhcp_mode:-2}
+DaemonMode=2
+Version=${version:-6.85}
+DataFile=/etc/mentohust/
+DhcpScript=${dhcp_script:-ubus call network.interface.wan renew}
+EOF
+	umask "$old_umask"
+}
+
+start_service() {
+	get_config
+	[ "$enable" -ne "1" ] && return 0
+	[ -z "$username" ] && return 1
+
+	write_mentohust_conf
+
+	procd_open_instance mentohust
+	procd_set_param command "$PROG" -b0
+	procd_set_param file /etc/config/mentohust
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_set_param respawn 3600 10 0
+	procd_close_instance mentohust
+}
+
+service_triggers() {
+	procd_add_reload_trigger "mentohust"
+}
+
+reload_service() {
+	stop
+	sleep 1
+	start
+}

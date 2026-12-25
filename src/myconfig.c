@@ -9,9 +9,12 @@
 */
 #ifdef HAVE_CONFIG_H
 #include "config.h"
-#else
-static const char *VERSION = "0.3.1";
-static const char *PACKAGE_BUGREPORT = "http://code.google.com/p/mentohust/issues/list";
+#endif
+#ifndef VERSION
+#define VERSION "0.4.0"
+#endif
+#ifndef PACKAGE_BUGREPORT
+#define PACKAGE_BUGREPORT "https://github.com/z0z0r4/mentohust/issues"
 #endif
 
 #include "myconfig.h"
@@ -26,6 +29,7 @@ static const char *PACKAGE_BUGREPORT = "http://code.google.com/p/mentohust/issue
 #include <unistd.h>
 #include <sys/stat.h>
 #include <termios.h>
+#include <errno.h>
 
 #ifndef NO_GETOPT_LONG
 #include <getopt.h>
@@ -51,9 +55,10 @@ static const char *D_DHCPSCRIPT = "dhcping -v -t 15";	/* 默认DHCP脚本 */
 #else
 static const char *D_DHCPSCRIPT = "dhclient";	/* 默认DHCP脚本 */
 #endif
-static const char *CFG_FILE = "/etc/mentohust.conf";	/* 配置文件 */
+static char cfgFile[MAX_PATH] = "/etc/mentohust.conf";	/* 配置文件 */
 static const char *LOG_FILE = "/tmp/mentohust.log";	/* 日志文件 */
-static const char *LOCK_FILE = "/var/run/mentohust.pid";	/* 锁文件 */
+static char lockFile[MAX_PATH] = "/var/run/mentohust.pid";	/* 锁文件 */
+static int customLockFile = 0;
 #define LOCKMODE (S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH)	/* 创建掩码 */
 
 #ifndef NO_NOTIFY
@@ -86,7 +91,8 @@ pcap_t *hPcap = NULL;	/* Pcap句柄 */
 int lockfd = -1;	/* 锁文件描述符 */
 
 static int readFile(int *daemonMode);	/* 读取配置文件来初始化 */
-static void readArg(char argc, char **argv, int *saveFlag, int *exitFlag, int *daemonMode);	/* 读取命令行参数来初始化 */
+static void preReadConfigPath(int argc, char **argv);	/* 预读取 --config / --version / --help */
+static void readArg(int argc, char **argv, int *saveFlag, int *exitFlag, int *daemonMode);	/* 读取命令行参数来初始化 */
 static void showHelp(const char *fileName);	/* 显示帮助信息 */
 static int getAdapter();	/* 查找网卡名 */
 static void printConfig();	/* 显示初始化后的认证参数 */
@@ -211,10 +217,12 @@ void initConfig(int argc, char **argv)
 	int saveFlag = 0;	/* 是否需要保存参数 */
 	int exitFlag = 0;	/* 0Nothing 1退出 2重启 */
 	int daemonMode = D_DAEMONMODE;	/* 是否后台运行 */
-	void customizeServiceName(char* service); /* myconfig.c中用于更改服务名的函数 */
+	void customizeServiceName(const char *service); /* mystate.c中用于更改服务名的函数 */
+
+	preReadConfigPath(argc, argv);
 
 	printf(_("\n欢迎使用MentoHUST\t版本: %s\n"
-			"Copyright (C) 2009-2010 HustMoon Studio\n"
+			"Copyright (C) 2009-2010 HustMoon Studio, 2016-2026 Community Maintainers\n"
 			"人到华中大，有甜亦有辣。明德厚学地，求是创新家。\n"
 			"Bug report to %s\n\n"), VERSION, PACKAGE_BUGREPORT);
 	saveFlag = (readFile(&daemonMode)==0 ? 0 : 1);
@@ -288,7 +296,7 @@ void initConfig(int argc, char **argv)
 static int readFile(int *daemonMode)
 {
 	char tmp[16], *buf;
-	if (loadFile(&buf, CFG_FILE) < 0)
+	if (loadFile(&buf, cfgFile) < 0)
 		return -1;
 	getString(buf, "MentoHUST", "Username", "", userName, sizeof(userName));
 #ifdef NO_ENCODE_PASS
@@ -303,7 +311,7 @@ static int readFile(int *daemonMode)
 		encodePass(pass+1, password);
 		pass[0] = ' ';
 		setString(&buf, "MentoHUST", "Password", pass);
-		saveFile(buf, CFG_FILE);
+		saveFile(buf, cfgFile);
 	}
 #endif
 	getString(buf, "MentoHUST", "Nic", "", nic, sizeof(nic));
@@ -343,21 +351,54 @@ static int readFile(int *daemonMode)
 	return 0;
 }
 
-static void readArg(char argc, char **argv, int *saveFlag, int *exitFlag, int *daemonMode)
+static void preReadConfigPath(int argc, char **argv)
+{
+	int i;
+	for (i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "-V") == 0 || strcmp(argv[i], "--version") == 0) {
+			printf("mentohust %s (Ruijie V4 / multi-arch)\n", VERSION);
+			exit(EXIT_SUCCESS);
+		} else if (strcmp(argv[i], "-C") == 0 || strcmp(argv[i], "--config") == 0) {
+			if (i + 1 < argc) {
+				strncpy(cfgFile, argv[++i], sizeof(cfgFile) - 1);
+				cfgFile[sizeof(cfgFile) - 1] = '\0';
+			}
+		} else if (strncmp(argv[i], "--config=", 9) == 0) {
+			strncpy(cfgFile, argv[i] + 9, sizeof(cfgFile) - 1);
+			cfgFile[sizeof(cfgFile) - 1] = '\0';
+		} else if (strncmp(argv[i], "-C", 2) == 0 && argv[i][2] != '\0') {
+			strncpy(cfgFile, argv[i] + 2, sizeof(cfgFile) - 1);
+			cfgFile[sizeof(cfgFile) - 1] = '\0';
+		} else if (strcmp(argv[i], "--pid-file") == 0 && i + 1 < argc) {
+			strncpy(lockFile, argv[++i], sizeof(lockFile) - 1);
+			lockFile[sizeof(lockFile) - 1] = '\0';
+			customLockFile = 1;
+		} else if (strncmp(argv[i], "--pid-file=", 11) == 0) {
+			strncpy(lockFile, argv[i] + 11, sizeof(lockFile) - 1);
+			lockFile[sizeof(lockFile) - 1] = '\0';
+			customLockFile = 1;
+		}
+	}
+}
+
+static void readArg(int argc, char **argv, int *saveFlag, int *exitFlag, int *daemonMode)
 {
 #ifndef NO_GETOPT_LONG
     int opt = 0;
     int longIndex = 0;
     unsigned ver[2]; /* -v buffer */
-    static const char* shortOpts = "hk::wu:p:n:i:m:g:s:o:t:e:r:l:a:d:b:"
+    static const char* shortOpts = "hVk::wC:u:p:n:i:m:g:s:o:t:e:r:l:a:d:b:"
 #ifndef NO_NOTIFY
         "y:"
 #endif
         "v:f:c:q:";
     static const struct option longOpts[] = {
 	    { "help", no_argument, NULL, 'h' },
+	    { "version", no_argument, NULL, 'V' },
 	    { "kill", optional_argument, NULL, 'k' },
 	    { "write", no_argument, NULL, 'w' },
+	    { "config", required_argument, NULL, 'C' },
+	    { "pid-file", required_argument, NULL, 0 },
 	    { "username", required_argument, NULL, 'u' },
 	    { "password", required_argument, NULL, 'p' },
 	    { "nic", required_argument, NULL, 'n' },
@@ -390,6 +431,13 @@ static void readArg(char argc, char **argv, int *saveFlag, int *exitFlag, int *d
         switch (opt) {
             case 'h':
                 showHelp(argv[0]); /* 调用本函数将退出程序 */
+                break;
+            case 'V':
+                printf("mentohust %s (Ruijie V4 / multi-arch)\n", VERSION);
+                exit(EXIT_SUCCESS);
+            case 'C':
+                COPY_ARG_TO(cfgFile);
+                break;
             case 'k':
                 if (optarg == NULL)
                     *exitFlag = 1; /* 结束其他实例并退出 */
@@ -473,6 +521,9 @@ static void readArg(char argc, char **argv, int *saveFlag, int *exitFlag, int *d
 #define IF_ARG(arg_name) (strcmp(longOpts[longIndex].name, arg_name) == 0)
                 if (IF_ARG("service")) {
                     COPY_ARG_TO(serviceName);
+                } else if (IF_ARG("pid-file")) {
+                    COPY_ARG_TO(lockFile);
+                    customLockFile = 1;
                 }
                 break;
             default:
@@ -569,6 +620,14 @@ static void showHelp(const char *fileName)
 #endif
 		"\t-h 显示本帮助信息\n"
 #ifndef NO_GETOPT_LONG
+        "\t--version"
+#endif
+		"\t-V 显示程序版本号\n"
+#ifndef NO_GETOPT_LONG
+        "\t--config"
+#endif
+		"\t-C 指定配置文件路径[默认/etc/mentohust.conf]\n"
+#ifndef NO_GETOPT_LONG
         "\t--kill"
 #endif
 		"\t-k -k(退出程序) 其他(重启程序)\n"
@@ -661,6 +720,7 @@ static void showHelp(const char *fileName)
 #ifndef NO_GETOPT_LONG
 		/* 从这里开始就是必须使用长选项的参数了 */
 		"\t--service 要登陆到的服务名 [默认internet]\n"
+		"\t--pid-file 指定PID锁文件路径 [默认/var/run/mentohust.pid]\n"
 #endif
 		"例如:\t%s -u username -p password -n eth0 -i 192.168.0.1 -m 255.255.255.0 -g 0.0.0.0 -s 0.0.0.0 -o 0.0.0.0 -t 8 -e 30 -r 15 -a 0 -d 1 -b 0 -v 4.10 -f default.mpf -c dhclient\n"
 		"注意：使用时请确保是以root权限运行！\n\n");
@@ -740,8 +800,7 @@ static void printConfig()
 		printf(_("** 数据文件:\t%s\n"), dataFile);
 	if (dhcpMode != 0)
     {
-		printf(_("** DHCP脚本:\t"));
-        printf("%s/n", dhcpScript);
+		printf(_("** DHCP脚本:\t%s\n"), dhcpScript);
     }
 }
 
@@ -775,7 +834,7 @@ static int openPcap()
 static void saveConfig(int daemonMode)
 {
 	char *buf;
-	if (loadFile(&buf, CFG_FILE) < 0) {
+	if (loadFile(&buf, cfgFile) < 0) {
 		buf = (char *)malloc(1);
 		buf[0] = '\0';
 	}
@@ -813,17 +872,23 @@ static void saveConfig(int daemonMode)
 #endif
 	setString(&buf, "MentoHUST", "Username", userName);
 	setString(&buf, "MentoHUST", "ServiceName", serviceName);
-	if (saveFile(buf, CFG_FILE) != 0)
-		printf(_("!! 保存认证参数到%s失败！\n"), CFG_FILE);
+	if (saveFile(buf, cfgFile) != 0)
+		printf(_("!! 保存认证参数到%s失败！\n"), cfgFile);
 	else
-		printf(_("** 认证参数已成功保存到%s.\n"), CFG_FILE);
+		printf(_("** 认证参数已成功保存到%s.\n"), cfgFile);
 	free(buf);
 }
 
 static void checkRunning(int exitFlag, int daemonMode)
 {
 	struct flock fl;
-	lockfd = open (LOCK_FILE, O_RDWR|O_CREAT, LOCKMODE);
+	char pidbuf[32];
+	int pidlen;
+	lockfd = open(lockFile, O_RDWR|O_CREAT, LOCKMODE);
+	if (lockfd < 0 && !customLockFile && errno == ENOENT) {
+		strncpy(lockFile, "/tmp/mentohust.pid", sizeof(lockFile) - 1);
+		lockfd = open(lockFile, O_RDWR|O_CREAT, LOCKMODE);
+	}
 	if (lockfd < 0) {
 		perror(_("!! 打开锁文件失败"));
 		goto error_exit;
@@ -838,8 +903,8 @@ static void checkRunning(int exitFlag, int daemonMode)
 	}
 	if (exitFlag) {
 		if (fl.l_type != F_UNLCK) {
-			printf(_(">> 已发送退出信号给MentoHUST进程(PID=%d).\n"), fl.l_pid);
-			if (kill(fl.l_pid, SIGINT) == -1)
+			printf(_(">> 已发送退出信号给MentoHUST进程(PID=%d).\n"), (int)fl.l_pid);
+			if (kill(fl.l_pid, SIGTERM) == -1)
 				perror(_("!! 结束进程失败"));
 		}
 		else
@@ -848,7 +913,7 @@ static void checkRunning(int exitFlag, int daemonMode)
 			exit(EXIT_SUCCESS);
 	}
 	else if (fl.l_type != F_UNLCK) {
-		printf(_("!! MentoHUST已经运行(PID=%d)!\n"), fl.l_pid);
+		printf(_("!! MentoHUST已经运行(PID=%d)!\n"), (int)fl.l_pid);
 		exit(EXIT_FAILURE);
 	}
 	if (daemonMode) {	/* 貌似我过早进入后台模式了，就给个选项保留输出或者输出到文件吧 */
@@ -866,6 +931,12 @@ static void checkRunning(int exitFlag, int daemonMode)
 	if (fcntl(lockfd, F_SETLKW, &fl) < 0) {
 		perror(_("!! 加锁失败"));
 		goto error_exit;
+	}
+	if (ftruncate(lockfd, 0) == 0) {
+		lseek(lockfd, 0, SEEK_SET);
+		pidlen = snprintf(pidbuf, sizeof(pidbuf), "%d\n", (int)getpid());
+		if (pidlen > 0)
+			(void)write(lockfd, pidbuf, (size_t)pidlen);
 	}
 	return;
 

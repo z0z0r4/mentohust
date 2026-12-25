@@ -8,11 +8,10 @@
 */
 #ifdef HAVE_CONFIG_H
 #include "config.h"
-#else
-#define HAVE_ICONV_H
 #endif
 
 #include "myfunc.h"
+#include "gbk2utf8.h"
 #include "i18n.h"
 #include "md5.h"
 #include "mycheck.h"
@@ -30,10 +29,6 @@
 #include <ifaddrs.h>
 #endif
 #include <sys/poll.h>
-
-#ifdef HAVE_ICONV_H
-#include <iconv.h>
-#endif
 
 const u_char STANDARD_ADDR[] = {0x01,0x80,0xC2,0x00,0x00,0x03};
 const u_char RUIJIE_ADDR[] = {0x01,0xD0,0xF8,0x00,0x00,0x03};
@@ -69,31 +64,7 @@ static int readPacket(int type);	/* 读取数据 */
 static int Check(const u_char *md5Seed);	/* 校验算法 */
 
 char *gbk2utf(char *src, size_t srclen) {
-#ifdef  HAVE_ICONV_H
-	/* GBK一汉字俩字节，UTF-8一汉字3字节，二者ASCII字符均一字节
-		 所以这样申请是足够的了，要记得释放 */
-	size_t dstlen = srclen * 3 / 2 + 1;
-	size_t left = dstlen;
-	char *dst, *pdst;
-	int res;
-	iconv_t cd  = iconv_open("utf-8", "gbk");
-	if (cd == (iconv_t)-1)
-		return NULL;
-	dst = (char *)malloc(dstlen);
-	pdst = dst;
-	res = iconv(cd, &src, &srclen, &pdst, &left);
-	iconv_close(cd);
-	if (res == -1) {
-		free(dst);
-		return NULL;
-	}
-	dst[dstlen-left] = '\0';
-#else
-	char *dst = (char *)malloc(srclen+1);
-	memcpy(dst, src, srclen);
-	dst[srclen] = '\0';
-#endif
-	return dst;
+	return mentohust_gbk2utf8(src, srclen);
 }
 
 char *formatIP(u_int32_t ip)

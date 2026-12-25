@@ -12,6 +12,10 @@
 #include <stdio.h>
 #include <sys/time.h>
 
+#if defined(NO_DYLOAD) && defined(HAVE_PCAP_H)
+#include <pcap.h>
+#else
+
 #define PCAP_ERRBUF_SIZE	256
 #define PCAP_IF_LOOPBACK	0x00000001
 
@@ -65,6 +69,7 @@ int load_libpcap(void);	/* 载入libpcap.so */
 void free_libpcap(void);	/* 释放libpcap.so */
 
 #endif	/* NO_DYLOAD */
+#endif	/* NO_DYLOAD && HAVE_PCAP_H */
 
 #ifndef NO_NOTIFY
 void free_libnotify(void);	/* 释放libnotify.so */

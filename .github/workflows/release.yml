@@ -1,0 +1,287 @@
+name: Build & Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional tag name to publish a GitHub Release (e.g. v0.4.0)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  static-linux:
+    name: Static (${{ matrix.arch_name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch_name: linux-x86_64
+            zig_target: x86_64-linux-musl
+            zig_flags: ""
+            qemu: ""
+          - arch_name: linux-i686
+            zig_target: x86-linux-musl
+            zig_flags: ""
+            qemu: ""
+          - arch_name: linux-aarch64
+            zig_target: aarch64-linux-musl
+            zig_flags: ""
+            qemu: qemu-aarch64-static
+          - arch_name: linux-armv7
+            zig_target: arm-linux-musleabihf
+            zig_flags: ""
+            qemu: qemu-arm-static
+          - arch_name: linux-mipsel
+            zig_target: mipsel-linux-musl
+            zig_flags: "-msoft-float"
+            qemu: qemu-mipsel-static
+          - arch_name: linux-mips
+            zig_target: mips-linux-musl
+            zig_flags: "-msoft-float"
+            qemu: qemu-mips-static
+          - arch_name: linux-riscv64
+            zig_target: riscv64-linux-musl
+            zig_flags: ""
+            qemu: qemu-riscv64-static
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build & QEMU test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flex bison cmake qemu-user-static file
+
+      - name: Setup Zig toolchain
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.13.0
+
+      - name: Cross-compile static musl binary & run QEMU unit tests
+        run: |
+          VER="${GITHUB_REF_NAME}"
+          if [[ ! "$VER" =~ ^v[0-9] ]]; then
+            VER="v0.4.0"
+          fi
+          bash packaging/static/build_static_musl.sh \
+            "$VER" \
+            "${{ matrix.arch_name }}" \
+            "${{ matrix.zig_target }}" \
+            "${{ matrix.zig_flags }}" \
+            "${{ matrix.qemu }}" \
+            dist
+
+      - name: Upload static artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-${{ matrix.arch_name }}
+          path: dist/*
+
+  linux-packages:
+    name: DEB & RPM (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake libpcap-dev rpm dpkg-dev
+
+      - name: Build & run unit tests
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VER" =~ ^[0-9] ]]; then
+            VER="0.4.0"
+          fi
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DPCAP_LINK_MODE=direct \
+            -DPROJECT_VERSION="$VER"
+          cmake --build build -j"$(nproc)"
+          ctest --test-dir build --output-on-failure
+          strip build/mentohust
+
+      - name: Package .deb and .rpm
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VER" =~ ^[0-9] ]]; then
+            VER="0.4.0"
+          fi
+          bash packaging/linux/build_deb_rpm.sh "$VER" "${{ matrix.arch }}" build/mentohust dist
+          dpkg-deb -I dist/*.deb
+          dpkg-deb -c dist/*.deb
+          rpm -qip dist/*.rpm
+          rpm -qlp dist/*.rpm
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-pkgs-${{ matrix.arch }}
+          path: dist/*
+
+  openwrt-ipk:
+    name: OpenWrt IPK (${{ matrix.arch }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - x86_64
+          - aarch64_generic
+          - aarch64_cortex-a53
+          - arm_cortex-a7_neon-vfpv4
+          - mipsel_24kc
+          - mips_24kc
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build OpenWrt 24.10 .ipk package
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VER" =~ ^[0-9] ]]; then
+            VER="0.4.0"
+          fi
+          bash packaging/openwrt/build_openwrt_pkg.sh "$VER" "${{ matrix.arch }}" "24.10" dist
+
+      - name: Upload OpenWrt IPK
+        uses: actions/upload-artifact@v4
+        with:
+          name: openwrt-ipk-${{ matrix.arch }}
+          path: dist/*.ipk
+
+  openwrt-apk:
+    name: OpenWrt APK (${{ matrix.arch }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - x86_64
+          - aarch64_generic
+          - aarch64_cortex-a53
+          - arm_cortex-a7_neon-vfpv4
+          - mipsel_24kc
+          - mips_24kc
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build OpenWrt SNAPSHOT (25.12+) .apk package
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VER" =~ ^[0-9] ]]; then
+            VER="0.4.0"
+          fi
+          bash packaging/openwrt/build_openwrt_pkg.sh "$VER" "${{ matrix.arch }}" "SNAPSHOT" dist
+
+      - name: Upload OpenWrt APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: openwrt-apk-${{ matrix.arch }}
+          path: dist/*.apk
+
+  macos:
+    name: macOS (arm64 / x86_64 / universal)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build macOS arm64, x86_64 & universal binaries
+        run: |
+          VER="${GITHUB_REF_NAME}"
+          if [[ ! "$VER" =~ ^v[0-9] ]]; then
+            VER="v0.4.0"
+          fi
+          mkdir -p dist
+
+          cmake -S . -B build-arm64 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DPCAP_LINK_MODE=direct
+          cmake --build build-arm64 -j
+          ctest --test-dir build-arm64 --output-on-failure
+          strip build-arm64/mentohust
+
+          cmake -S . -B build-x86_64 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+            -DPCAP_LINK_MODE=direct \
+            -DBUILD_TESTING=OFF
+          cmake --build build-x86_64 -j
+          strip build-x86_64/mentohust
+
+          mkdir -p build-universal
+          lipo -create -output build-universal/mentohust build-arm64/mentohust build-x86_64/mentohust
+          file build-universal/mentohust
+
+          for arch in arm64 x86_64 universal; do
+            stage="mentohust-${VER}-macos-${arch}"
+            mkdir -p "$stage"
+            cp -a "build-${arch}/mentohust" "$stage/mentohust"
+            cp -a src/mentohust.conf "$stage/mentohust.conf"
+            cp -a packaging/macos/io.github.mentohust.plist "$stage/io.github.mentohust.plist"
+            cp -a README.md "$stage/README.md"
+            tar -czf "dist/${stage}.tar.gz" "$stage"
+          done
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-binaries
+          path: dist/*.tar.gz
+
+  publish-release:
+    name: Assemble & Publish Release
+    runs-on: ubuntu-24.04
+    needs:
+      - static-linux
+      - linux-packages
+      - openwrt-ipk
+      - openwrt-apk
+      - macos
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: raw-artifacts
+          merge-multiple: true
+
+      - name: Prepare flat release directory & SHA256SUMS.txt
+        run: |
+          mkdir -p release-assets
+          find raw-artifacts -maxdepth 2 -type f -exec cp -v {} release-assets/ \;
+          cd release-assets
+          sha256sum * | tee SHA256SUMS.txt
+          ls -lh
+
+      - name: Upload combined CI bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: mentohust-all-release-assets
+          path: release-assets/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+          generate_release_notes: true
+          files: release-assets/*

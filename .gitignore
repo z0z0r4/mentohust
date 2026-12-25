@@ -1,0 +1,14 @@
+build/
+dist/
+*.o
+*.a
+*.so
+*.dylib
+*.ipk
+*.apk
+*.deb
+*.rpm
+*.tar.gz
+/mentohust
+/test_core
+.DS_Store
