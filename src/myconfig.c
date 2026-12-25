@@ -191,7 +191,7 @@ static int promptLine(const char *prompt, char *out, size_t out_sz)
 	return (int)len;
 }
 
-int getpasswd(char passwd[], size_t max_len)
+int getpasswd(const char *prompt, char passwd[], size_t max_len)
 {
 	struct termios old_termios, new_termios;
 	int has_tty = (tcgetattr(STDIN_FILENO, &old_termios) == 0);
@@ -204,7 +204,7 @@ int getpasswd(char passwd[], size_t max_len)
 		(void)tcsetattr(STDIN_FILENO, TCSANOW, &new_termios);
 	}
 
-	len = promptLine(NULL, passwd, max_len);
+	len = promptLine(prompt, passwd, max_len);
 
 	if (has_tty) {
 		(void)tcsetattr(STDIN_FILENO, TCSANOW, &old_termios);
@@ -278,9 +278,7 @@ void initConfig(int argc, char **argv)
 		}
 
 		while (password[0] == '\0') {
-			fputs(_("?? 请输入密码: "), stdout);
-			fflush(stdout);
-			if (getpasswd(password, sizeof(password)) != 0 && password[0] == '\0') {
+			if (getpasswd(_("?? 请输入密码: "), password, sizeof(password)) != 0 && password[0] == '\0') {
 				if (feof(stdin)) {
 					printf(_("!! 读取密码失败，退出。\n"));
 					exit(EXIT_FAILURE);
